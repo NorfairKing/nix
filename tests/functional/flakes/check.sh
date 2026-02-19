@@ -243,5 +243,5 @@ nix flake check "$flakeDir#checks.$system.foo"
 # Filter to packages only
 nix flake check "$flakeDir#packages"
 
-# Filter to nonexistent attribute — matches nothing, succeeds silently
-nix flake check "$flakeDir#nonexistent"
+# Filter to nonexistent attribute — matches nothing, warns
+expectStderr 0 nix flake check "$flakeDir#nonexistent" | grepQuiet "no flake output attribute matched 'nonexistent'"

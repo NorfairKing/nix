@@ -402,14 +402,21 @@ struct CmdFlakeCheck : FlakeCommand
             }
         };
 
+        bool filterMatchedAnything = false;
+
         auto matchesFilter = [&](std::string_view attrPath) -> bool {
             if (filterPrefix.empty()) return true;
-            if (attrPath == filterPrefix) return true;
+            if (attrPath == filterPrefix) {
+                filterMatchedAnything = true;
+                return true;
+            }
             // filterPrefix is a prefix of attrPath (filter selects a subtree)
             if (attrPath.size() > filterPrefix.size()
                 && hasPrefix(attrPath, filterPrefix)
-                && attrPath[filterPrefix.size()] == '.')
+                && attrPath[filterPrefix.size()] == '.') {
+                filterMatchedAnything = true;
                 return true;
+            }
             // attrPath is a prefix of filterPrefix (haven't descended deep enough yet)
             if (filterPrefix.size() > attrPath.size()
                 && hasPrefix(std::string_view(filterPrefix), attrPath)
@@ -830,6 +837,9 @@ struct CmdFlakeCheck : FlakeCommand
                 }
             });
         }
+
+        if (!filterPrefix.empty() && !filterMatchedAnything)
+            warn("no flake output attribute matched '%s'", filterPrefix);
 
         if (build && !attrPathsByDrv.empty()) {
             auto keys = std::views::keys(attrPathsByDrv);
