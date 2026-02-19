@@ -15,12 +15,19 @@ R""(
   # nix flake check --no-build github:NixOS/patchelf
   ```
 
+* Check only a specific output:
+
+  ```console
+  # nix flake check .#checks.x86_64-linux.myTest
+  ```
+
 # Description
 
 This command verifies that the flake specified by flake reference
 *flake-url* can be evaluated successfully (as detailed below), and
 that the derivations specified by the flake's `checks` output can be
-built successfully.
+built successfully. An optional attribute path fragment can be provided
+to limit checking to outputs matching that prefix.
 
 If the `keep-going` option is set to `true`, Nix will keep evaluating as much
 as it can and report the errors as it encounters them. Otherwise it will stop

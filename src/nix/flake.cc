@@ -356,7 +356,9 @@ struct CmdFlakeCheck : FlakeCommand
         auto state = getEvalState();
 
         lockFlags.applyNixConfig = true;
-        auto flake = lockFlake();
+        auto [flakeRef, filterPrefix] = parseFlakeRefWithFragment(
+            fetchSettings, flakeUrl, std::filesystem::current_path().string());
+        auto flake = flake::lockFlake(flakeSettings, *getEvalState(), flakeRef, lockFlags);
         auto localSystem = std::string(settings.thisSystem.get());
 
         bool hasErrors = false;
@@ -398,6 +400,22 @@ struct CmdFlakeCheck : FlakeCommand
             } else {
                 return true;
             }
+        };
+
+        auto matchesFilter = [&](std::string_view attrPath) -> bool {
+            if (filterPrefix.empty()) return true;
+            if (attrPath == filterPrefix) return true;
+            // filterPrefix is a prefix of attrPath (filter selects a subtree)
+            if (attrPath.size() > filterPrefix.size()
+                && hasPrefix(attrPath, filterPrefix)
+                && attrPath[filterPrefix.size()] == '.')
+                return true;
+            // attrPath is a prefix of filterPrefix (haven't descended deep enough yet)
+            if (filterPrefix.size() > attrPath.size()
+                && hasPrefix(std::string_view(filterPrefix), attrPath)
+                && filterPrefix[attrPath.size()] == '.')
+                return true;
+            return false;
         };
 
         auto checkDerivation =
@@ -586,6 +604,8 @@ struct CmdFlakeCheck : FlakeCommand
             flake::callFlake(*state, flake, *vFlake);
 
             enumerateOutputs(*state, *vFlake, [&](std::string_view name, Value & vOutput, const PosIdx pos) {
+                if (!matchesFilter(name)) return;
+
                 Activity act(*logger, lvlInfo, actUnknown, fmt("checking flake output '%s'", name));
 
                 try {
@@ -608,10 +628,12 @@ struct CmdFlakeCheck : FlakeCommand
                         state->forceAttrs(vOutput, pos, "");
                         for (auto & attr : *vOutput.attrs()) {
                             std::string_view attr_name = state->symbols[attr.name];
+                            if (!matchesFilter(fmt("%s.%s", name, attr_name))) continue;
                             checkSystemName(attr_name, attr.pos);
                             if (checkSystemType(attr_name, attr.pos)) {
                                 state->forceAttrs(*attr.value, attr.pos, "");
                                 for (auto & attr2 : *attr.value->attrs()) {
+                                    if (!matchesFilter(fmt("%s.%s.%s", name, attr_name, state->symbols[attr2.name]))) continue;
                                     auto drvPath = checkDerivation(
                                         fmt("%s.%s.%s", name, attr_name, state->symbols[attr2.name]),
                                         *attr2.value,
@@ -635,6 +657,7 @@ struct CmdFlakeCheck : FlakeCommand
                         state->forceAttrs(vOutput, pos, "");
                         for (auto & attr : *vOutput.attrs()) {
                             const auto & attr_name = state->symbols[attr.name];
+                            if (!matchesFilter(fmt("%s.%s", name, attr_name))) continue;
                             checkSystemName(attr_name, attr.pos);
                             if (checkSystemType(attr_name, attr.pos)) {
                                 checkDerivation(fmt("%s.%s", name, attr_name), *attr.value, attr.pos);
@@ -646,14 +669,17 @@ struct CmdFlakeCheck : FlakeCommand
                         state->forceAttrs(vOutput, pos, "");
                         for (auto & attr : *vOutput.attrs()) {
                             const auto & attr_name = state->symbols[attr.name];
+                            if (!matchesFilter(fmt("%s.%s", name, attr_name))) continue;
                             checkSystemName(attr_name, attr.pos);
                             if (checkSystemType(attr_name, attr.pos)) {
                                 state->forceAttrs(*attr.value, attr.pos, "");
-                                for (auto & attr2 : *attr.value->attrs())
+                                for (auto & attr2 : *attr.value->attrs()) {
+                                    if (!matchesFilter(fmt("%s.%s.%s", name, attr_name, state->symbols[attr2.name]))) continue;
                                     checkDerivation(
                                         fmt("%s.%s.%s", name, attr_name, state->symbols[attr2.name]),
                                         *attr2.value,
                                         attr2.pos);
+                                }
                             };
                         }
                     }
@@ -662,14 +688,17 @@ struct CmdFlakeCheck : FlakeCommand
                         state->forceAttrs(vOutput, pos, "");
                         for (auto & attr : *vOutput.attrs()) {
                             const auto & attr_name = state->symbols[attr.name];
+                            if (!matchesFilter(fmt("%s.%s", name, attr_name))) continue;
                             checkSystemName(attr_name, attr.pos);
                             if (checkSystemType(attr_name, attr.pos)) {
                                 state->forceAttrs(*attr.value, attr.pos, "");
-                                for (auto & attr2 : *attr.value->attrs())
+                                for (auto & attr2 : *attr.value->attrs()) {
+                                    if (!matchesFilter(fmt("%s.%s.%s", name, attr_name, state->symbols[attr2.name]))) continue;
                                     checkApp(
                                         fmt("%s.%s.%s", name, attr_name, state->symbols[attr2.name]),
                                         *attr2.value,
                                         attr2.pos);
+                                }
                             };
                         }
                     }
@@ -678,6 +707,7 @@ struct CmdFlakeCheck : FlakeCommand
                         state->forceAttrs(vOutput, pos, "");
                         for (auto & attr : *vOutput.attrs()) {
                             const auto & attr_name = state->symbols[attr.name];
+                            if (!matchesFilter(fmt("%s.%s", name, attr_name))) continue;
                             checkSystemName(attr_name, attr.pos);
                             if (checkSystemType(attr_name, attr.pos)) {
                                 checkDerivation(fmt("%s.%s", name, attr_name), *attr.value, attr.pos);
@@ -689,6 +719,7 @@ struct CmdFlakeCheck : FlakeCommand
                         state->forceAttrs(vOutput, pos, "");
                         for (auto & attr : *vOutput.attrs()) {
                             const auto & attr_name = state->symbols[attr.name];
+                            if (!matchesFilter(fmt("%s.%s", name, attr_name))) continue;
                             checkSystemName(attr_name, attr.pos);
                             if (checkSystemType(attr_name, attr.pos)) {
                                 checkApp(fmt("%s.%s", name, attr_name), *attr.value, attr.pos);
@@ -699,6 +730,7 @@ struct CmdFlakeCheck : FlakeCommand
                     else if (name == "legacyPackages") {
                         state->forceAttrs(vOutput, pos, "");
                         for (auto & attr : *vOutput.attrs()) {
+                            if (!matchesFilter(fmt("%s.%s", name, state->symbols[attr.name]))) continue;
                             checkSystemName(state->symbols[attr.name], attr.pos);
                             checkSystemType(state->symbols[attr.name], attr.pos);
                             // FIXME: do getDerivations?
@@ -710,8 +742,10 @@ struct CmdFlakeCheck : FlakeCommand
 
                     else if (name == "overlays") {
                         state->forceAttrs(vOutput, pos, "");
-                        for (auto & attr : *vOutput.attrs())
+                        for (auto & attr : *vOutput.attrs()) {
+                            if (!matchesFilter(fmt("%s.%s", name, state->symbols[attr.name]))) continue;
                             checkOverlay(fmt("%s.%s", name, state->symbols[attr.name]), *attr.value, attr.pos);
+                        }
                     }
 
                     else if (name == "nixosModule")
@@ -719,15 +753,19 @@ struct CmdFlakeCheck : FlakeCommand
 
                     else if (name == "nixosModules") {
                         state->forceAttrs(vOutput, pos, "");
-                        for (auto & attr : *vOutput.attrs())
+                        for (auto & attr : *vOutput.attrs()) {
+                            if (!matchesFilter(fmt("%s.%s", name, state->symbols[attr.name]))) continue;
                             checkModule(fmt("%s.%s", name, state->symbols[attr.name]), *attr.value, attr.pos);
+                        }
                     }
 
                     else if (name == "nixosConfigurations") {
                         state->forceAttrs(vOutput, pos, "");
-                        for (auto & attr : *vOutput.attrs())
+                        for (auto & attr : *vOutput.attrs()) {
+                            if (!matchesFilter(fmt("%s.%s", name, state->symbols[attr.name]))) continue;
                             checkNixOSConfiguration(
                                 fmt("%s.%s", name, state->symbols[attr.name]), *attr.value, attr.pos);
+                        }
                     }
 
                     else if (name == "hydraJobs")
@@ -738,14 +776,17 @@ struct CmdFlakeCheck : FlakeCommand
 
                     else if (name == "templates") {
                         state->forceAttrs(vOutput, pos, "");
-                        for (auto & attr : *vOutput.attrs())
+                        for (auto & attr : *vOutput.attrs()) {
+                            if (!matchesFilter(fmt("%s.%s", name, state->symbols[attr.name]))) continue;
                             checkTemplate(fmt("%s.%s", name, state->symbols[attr.name]), *attr.value, attr.pos);
+                        }
                     }
 
                     else if (name == "defaultBundler") {
                         state->forceAttrs(vOutput, pos, "");
                         for (auto & attr : *vOutput.attrs()) {
                             const auto & attr_name = state->symbols[attr.name];
+                            if (!matchesFilter(fmt("%s.%s", name, attr_name))) continue;
                             checkSystemName(attr_name, attr.pos);
                             if (checkSystemType(attr_name, attr.pos)) {
                                 checkBundler(fmt("%s.%s", name, attr_name), *attr.value, attr.pos);
@@ -757,10 +798,12 @@ struct CmdFlakeCheck : FlakeCommand
                         state->forceAttrs(vOutput, pos, "");
                         for (auto & attr : *vOutput.attrs()) {
                             const auto & attr_name = state->symbols[attr.name];
+                            if (!matchesFilter(fmt("%s.%s", name, attr_name))) continue;
                             checkSystemName(attr_name, attr.pos);
                             if (checkSystemType(attr_name, attr.pos)) {
                                 state->forceAttrs(*attr.value, attr.pos, "");
                                 for (auto & attr2 : *attr.value->attrs()) {
+                                    if (!matchesFilter(fmt("%s.%s.%s", name, attr_name, state->symbols[attr2.name]))) continue;
                                     checkBundler(
                                         fmt("%s.%s.%s", name, attr_name, state->symbols[attr2.name]),
                                         *attr2.value,

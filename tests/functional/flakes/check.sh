@@ -213,3 +213,35 @@ EOF
 checkRes=$(nix flake check --keep-going "$flakeDir" 2>&1 && fail "nix flake check should have failed" || true)
 echo "$checkRes" | grepQuiet "checks.${system}.failingCheck"
 echo "$checkRes" | grepQuiet "checks.${system}.anotherFailingCheck"
+
+# Test attribute path filtering via fragment
+cat > "$flakeDir"/flake.nix <<EOF
+{
+  outputs = { self }: {
+    checks.$system.foo = with import ./config.nix; mkDerivation {
+      name = "simple";
+      buildCommand = "mkdir \$out";
+    };
+    packages.$system.bar = with import ./config.nix; mkDerivation {
+      name = "bar";
+      buildCommand = "mkdir \$out";
+    };
+    overlay = final: prev: {
+    };
+  };
+}
+EOF
+
+cp "${config_nix}" "$flakeDir/"
+
+# Filter to checks only — should succeed and not check overlay/packages
+nix flake check "$flakeDir#checks"
+
+# Filter to a single check by full attribute path
+nix flake check "$flakeDir#checks.$system.foo"
+
+# Filter to packages only
+nix flake check "$flakeDir#packages"
+
+# Filter to nonexistent attribute — matches nothing, succeeds silently
+nix flake check "$flakeDir#nonexistent"
